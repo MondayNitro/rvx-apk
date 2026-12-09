@@ -1,0 +1,61 @@
+name: Update curl_cffi
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays, 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-curl-cffi
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@v4
+
+      # Use the same setup-uv version as your build workflow
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Upgrade curl_cffi in uv.lock
+        id: upgrade
+        run: |
+          locked_version() {
+            awk '/^name = "curl-cffi"/{getline; print $3}' uv.lock | tr -d '"'
+          }
+
+          old=$(locked_version)
+          uv lock --upgrade-package curl_cffi
+          new=$(locked_version)
+
+          echo "old=$old" >> "$GITHUB_OUTPUT"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+
+          if git diff --quiet -- uv.lock; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "curl_cffi already at latest ($old)"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "curl_cffi: $old -> $new"
+          fi
+
+      - name: Sanity check the new version
+        if: steps.upgrade.outputs.changed == 'true'
+        run: |
+          uv sync --locked
+          uv run python -c "from curl_cffi import requests; requests.Session(impersonate='chrome'); print('ok')"
+
+      - name: Commit and push
+        if: steps.upgrade.outputs.changed == 'true'
+        run: |
+          git config user.name "${{ github.actor }}"
+          git config user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
+          git add uv.lock
+          git commit -m "chore: bump curl_cffi ${{ steps.upgrade.outputs.old }} -> ${{ steps.upgrade.outputs.new }}"
+          git push
