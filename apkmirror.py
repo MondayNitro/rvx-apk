@@ -108,8 +108,11 @@ def download_apk(variant: Variant, path: str = "big_file.apkm"):
 def get_variants(version: Version) -> list[Variant]:
     url = version.link
     resp = get_scraper().get(url)
-    print(f"GET {url} -> {resp.status_code} (final: {resp.url})")
+    print(f"GET {url} -> {resp.status_code}")
     if resp.status_code != 200:
+        keep = ("server", "cf-mitigated", "cf-ray", "content-type")
+        print({k: v for k, v in resp.headers.items() if k.lower() in keep})
+        print(resp.text[:500])
         raise FailedToFetch(f"{url}: {resp.status_code}")
 
     variants_page_body = BeautifulSoup(resp.content, "html.parser")
