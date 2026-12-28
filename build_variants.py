@@ -100,8 +100,7 @@ YT_MUSIC_INCLUDES = [
 ]
 
 MICROG_EXTRAS = [
-    "GmsCore support",
-    "PoToken provider",
+    "MicroG support",
     "Spoof video streams",
 ]
 
