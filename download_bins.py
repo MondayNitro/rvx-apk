@@ -1,52 +1,71 @@
 import re
 
-import requests
-
+from github import Asset, GithubRelease, list_releases
 from utils import download
+
+PATCHES_REPO = "MorpheApp/morphe-patches"
+PATCHES_ASSET_REGEX = r"^patches.*\.mpp$"
+
+
+def _find_asset(release: GithubRelease, regex: str) -> Asset | None:
+    return next(
+        (asset for asset in release.assets if re.search(regex, asset.name)),
+        None,
+    )
+
+
+def find_latest_release_with_asset(
+    repo: str,
+    regex: str,
+    include_prereleases: bool = False,
+) -> GithubRelease | None:
+    for release in list_releases(repo, include_prereleases=include_prereleases):
+        if _find_asset(release, regex) is not None:
+            return release
+    return None
 
 
 def download_release_asset(
     repo: str,
     regex: str,
     out_dir: str,
-    filename=None,
+    filename: str | None = None,
     include_prereleases: bool = False,
-    version=None,
-):
-    url = f"https://api.github.com/repos/{repo}/releases"
+    version: str | None = None,
+    release: GithubRelease | None = None,
+) -> GithubRelease:
+    if release is not None:
+        asset = _find_asset(release, regex)
+        if asset is None:
+            raise Exception(
+                f"Failed to find asset matching {regex} on release {release.tag_name}"
+            )
+    else:
+        releases = list_releases(repo, include_prereleases=include_prereleases)
+        if not releases:
+            raise Exception(f"No releases found for {repo}")
 
-    response = requests.get(url)
-    if response.status_code != 200:
-        raise Exception("Failed to fetch github")
+        if version is not None:
+            releases = [r for r in releases if r.tag_name == version]
+            if not releases:
+                raise Exception(f"No release found for version {version}")
 
-    releases = [r for r in response.json() if include_prereleases or not r["prerelease"]]
+        for candidate in releases:
+            asset = _find_asset(candidate, regex)
+            if asset is not None:
+                release = candidate
+                break
+        else:
+            raise Exception(
+                f"Failed to find asset matching {regex} on any release of {repo}"
+            )
 
-    if not releases:
-        raise Exception(f"No releases found for {repo}")
-
-    if version is not None:
-        releases = [r for r in releases if r["tag_name"] == version]
-
-    if not releases:
-        raise Exception(f"No release found for version {version}")
-
-    latest_release = releases[0]
-
-    link = None
-    for asset in latest_release["assets"]:
-        name = asset["name"]
-        if re.search(regex, name):
-            link = asset["browser_download_url"]
-            if filename is None:
-                filename = name
-            break
-
-    if link is None:
-        raise Exception(f"Failed to find asset matching {regex} on release {latest_release['tag_name']}")
-
-    download(link, f"{out_dir.lstrip('/')}/{filename}")
-
-    return latest_release
+    assert release is not None
+    download(
+        asset.browser_download_url,
+        f"{out_dir.rstrip('/')}/{filename or asset.name}",
+    )
+    return release
 
 
 def download_apkeditor():

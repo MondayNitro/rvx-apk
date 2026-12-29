@@ -5,6 +5,8 @@ import sys
 import glob
 import requests
 
+import trawl
+
 _scraper = None
 
 def get_scraper():
@@ -14,6 +16,34 @@ def get_scraper():
         # impersonate sets matching TLS fingerprint + headers, so don't override User-Agent
         _scraper = cffi_requests.Session(impersonate="chrome", timeout=60)
     return _scraper
+
+
+def _sync_trawl_session(response: trawl.TrawlResponse):
+    """Reuse Trawl's clearance cookies and browser User-Agent for downloads."""
+    session = get_scraper()
+    if response.user_agent:
+        # Cloudflare binds cf_clearance to the browser that earned it.
+        session.headers["User-Agent"] = response.user_agent
+
+    for cookie in response.cookies:
+        name = cookie.get("name")
+        value = cookie.get("value")
+        if not name or value is None:
+            continue
+        domain = cookie.get("domain") or ""
+        if domain and "apkmirror.com" not in domain:
+            continue
+        session.cookies.set(name, value, domain=".apkmirror.com")
+
+
+def get_html(url: str, referer: str | None = None):
+    """Fetch a page, using Trawl when available to pass Cloudflare challenges."""
+    response = trawl.fetch(url, referer=referer)
+    if response is not None:
+        _sync_trawl_session(response)
+        return response
+
+    return get_scraper().get(url, headers={"Referer": referer} if referer else None)
 
 
 def panic(message: str):
@@ -45,17 +75,6 @@ def download(link, out, headers=None, use_scraper=False):
                     f.write(chunk)
     finally:
         r.close()
-
-def run_command(command: list[str]):
-    cmd = subprocess.run(command, capture_output=True, text=True)
-
-    try:
-        cmd.check_returncode()
-    except subprocess.CalledProcessError:
-        print(cmd.stdout)
-        print(cmd.stderr)
-        exit(1)
-
 
 def merge_apk(path: str):
     subprocess.run(

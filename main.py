@@ -1,24 +1,29 @@
 from dataclasses import dataclass
+import argparse
+import os
+import shutil
+import zipfile
+
+import apkmirror
 from apkmirror import Version, Variant
 from build_variants import build_apks
-from download_bins import download_apkeditor, download_morphe_cli, download_release_asset
+from constants import REPO
+from download_bins import (
+    PATCHES_ASSET_REGEX,
+    PATCHES_REPO,
+    download_apkeditor,
+    download_morphe_cli,
+    download_release_asset,
+    find_latest_release_with_asset,
+)
 import github
 from utils import panic, merge_apk, publish_release
-from constants import REPO
-import apkmirror
-import os
-import argparse
-import shutil
-import requests
-import zipfile
 
 
 @dataclass(frozen=True)
 class App:
     key: str
     name: str
-    apkmirror_url: str
-    slug: str
     package: str
     prefix: str
 
@@ -36,38 +41,31 @@ APPS: dict[str, App] = {
     "youtube": App(
         key="youtube",
         name="YouTube",
-        apkmirror_url="https://www.apkmirror.com/apk/google-inc/youtube/",
-        slug="youtube",
         package="com.google.android.youtube",
         prefix="youtube",
     ),
     "music": App(
         key="music",
         name="YouTube-Music",
-        apkmirror_url="https://www.apkmirror.com/apk/google-inc/youtube-music/",
-        slug="youtube-music",
         package="com.google.android.apps.youtube.music",
         prefix="youtube-music",
     ),
 }
 
 
-def get_latest_release(versions: list[Version]) -> Version | None:
-    for i in versions:
-        if i.version.find("release") >= 0:
-            return i
+def get_new_morphe_patches_release() -> github.GithubRelease | None:
+    release = find_latest_release_with_asset(
+        PATCHES_REPO, PATCHES_ASSET_REGEX, include_prereleases=True
+    )
+    if release is None:
+        panic("Failed to fetch the latest morphe patches version")
+        return None
 
+    if github.get_release_by_tag(REPO, release.tag_name) is not None:
+        print(f"Release {release.tag_name} already exists, nothing to do")
+        return None
 
-def get_latest_morphe_patches_version(
-    url="https://api.github.com/repos/MorpheApp/morphe-patches/releases"
-):
-    response = requests.get(url)
-    releases_data = response.json()
-
-    for release in releases_data:
-        tag_name = release.get("tag_name")
-        if tag_name:
-            return tag_name
+    return release
 
 
 def keep_files_recursively(directory: str, files_to_keep: set[str]):
@@ -116,11 +114,7 @@ def build_app(app: App, latest_version: Version) -> list[str]:
         zip_ref.extractall("big_file")
 
     keep_files_recursively("big_file", FILES_TO_KEEP)
-
-    if not os.path.exists("big_file_merged.apk"):
-        merge_apk("big_file")
-    else:
-        print("apkm is already merged")
+    merge_apk("big_file")
 
     shutil.make_archive("big_file", "zip", "big_file")
     os.rename("big_file.zip", "big_file.apks")
@@ -138,25 +132,23 @@ def build_app(app: App, latest_version: Version) -> list[str]:
     ]
 
 
-def release(builds: list[tuple[App, Version]]):
+def release(
+    builds: list[tuple[App, Version]], morphe_release: github.GithubRelease
+):
     """Build every app in `builds` and publish ONE release tagged with the patches version."""
-    morphe_patches_version = get_latest_morphe_patches_version()
-    if not morphe_patches_version:
-        panic("Failed to fetch the latest morphe patches version")
-        return
-
-    if github.get_release_by_tag(REPO, morphe_patches_version) is not None:
-        print(f"Release {morphe_patches_version} already exists, nothing to do")
-        return
-
-    print(f"New patches version found: {morphe_patches_version}")
+    print(f"New patches version found: {morphe_release.tag_name}")
 
     download_apkeditor()
     download_morphe_cli(include_prereleases=True)
 
     print("Downloading patches")
-    morpheRelease = download_release_asset(
-        "MorpheApp/morphe-patches", "^patches.*mpp$", "bins", "patches.mpp", include_prereleases=True
+    download_release_asset(
+        PATCHES_REPO,
+        PATCHES_ASSET_REGEX,
+        "bins",
+        "patches.mpp",
+        include_prereleases=True,
+        release=morphe_release,
     )
 
     files: list[str] = []
@@ -166,58 +158,66 @@ def release(builds: list[tuple[App, Version]]):
     built_from = "\n".join(f"- {app.name} {version.version}" for app, version in builds)
     message: str = f"""
 Changelogs:
-[morphe-{morpheRelease["tag_name"]}]({morpheRelease["html_url"]})
+[morphe-{morphe_release.tag_name}]({morphe_release.html_url})
 
 Built from:
 {built_from}
 """
 
-    tag = morpheRelease["tag_name"]
+    tag = morphe_release.tag_name
     publish_release(tag, files, message, tag)
 
 
 def main():
+    morphe_release = get_new_morphe_patches_release()
+    if morphe_release is None:
+        return
+
     builds: list[tuple[App, Version]] = []
     for app in APPS.values():
-        versions = apkmirror.get_versions(app.apkmirror_url)
-
-        latest_version = get_latest_release(versions)
+        latest_version = apkmirror.get_latest_release(app.package)
         if latest_version is None:
             raise Exception(f"[{app.key}] Could not find the latest version")
 
         builds.append((app, latest_version))
 
-    release(builds)
+    release(builds, morphe_release)
 
 
 def manual(youtube_version: str, music_version: str):
-    builds: list[tuple[App, Version]] = []
+    if not youtube_version and not music_version:
+        raise Exception("Provide at least one of --youtube / --music.")
 
+    morphe_release = get_new_morphe_patches_release()
+    if morphe_release is None:
+        return
+
+    builds: list[tuple[App, Version]] = []
     for app, version in (
         (APPS["youtube"], youtube_version),
         (APPS["music"], music_version),
     ):
         if not version:
             continue
-        link = f'https://www.apkmirror.com/apk/google-inc/{app.slug}/{app.slug}-{version.replace(".", "-")}-release'
-        builds.append((app, Version(link=link, version=version)))
+        builds.append((app, Version(version=version, package=app.package)))
 
-    if not builds:
-        raise Exception("Provide at least one of --youtube / --music.")
-
-    release(builds)
+    release(builds, morphe_release)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description='Morphe APK')
-    # 0 = auto; 1 = manual;
-    parser.add_argument('--m', action="store", dest='mode', default=0)
-    parser.add_argument('--youtube', action="store", dest='youtube', default="")
-    parser.add_argument('--music', action="store", dest='music', default="")
+    parser = argparse.ArgumentParser(description="Morphe APK")
+    parser.add_argument(
+        "--mode",
+        choices=("auto", "manual"),
+        default="auto",
+        help="Build latest versions automatically or use explicit versions",
+    )
+    parser.add_argument("--youtube", default="", help="YouTube version for manual mode")
+    parser.add_argument("--music", default="", help="YouTube Music version for manual mode")
 
     args = parser.parse_args()
 
-    if not args.mode:  # auto
+    if args.mode == "auto":
         main()
-    else:  # manual
+    else:
         manual(args.youtube, args.music)
