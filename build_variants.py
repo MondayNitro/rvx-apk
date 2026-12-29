@@ -47,6 +47,7 @@ YOUTUBE_INCLUDES = [
     "Hide related videos",
     "Hide Shorts components",
     "Hide video action buttons",
+    "Liquid glass",
     "Loop video",
     "Miniplayer",
     "Mute button",
