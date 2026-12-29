@@ -18,12 +18,6 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    services:
-      trawl:
-        image: ghcr.io/germondai/trawl:2.0.1
-        ports:
-          - 8191:8191
-        options: --shm-size=1gb
 
     steps:
       - uses: actions/checkout@v7
@@ -53,4 +47,4 @@ jobs:
           args=()
           if [ -n "$YT_VERSION" ]; then args+=(--youtube "$YT_VERSION"); fi
           if [ -n "$YTM_VERSION" ]; then args+=(--music "$YTM_VERSION"); fi
-          uv run main.py --mode manual "${args[@]}"
+          uv run main.py --m 1 "${args[@]}"

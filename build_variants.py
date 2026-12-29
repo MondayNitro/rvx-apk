@@ -1,14 +1,5 @@
-from typing import Protocol
-
 from apkmirror import Version
 from utils import patch_apk
-
-
-class AppConfig(Protocol):
-    key: str
-    name: str
-    prefix: str
-
 
 YOUTUBE_INCLUDES = [
     "Add to queue",
@@ -126,7 +117,7 @@ PATCH_TABLE: dict[str, dict[str, list[str]]] = {
 }
 
 
-def build_apks(latest_version: Version, app: AppConfig):
+def build_apks(latest_version: Version, app):
     apk = "big_file_merged.apk"
     patches = "bins/patches.mpp"
     cli = "bins/morphe-cli.jar"
